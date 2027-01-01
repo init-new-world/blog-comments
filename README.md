@@ -10,7 +10,7 @@ GitHub Discussions comment store and lightweight WordPress plugins for **https:/
 | `data-repo-id` | `R_kgDOWp_OoQ` |
 | `data-category` | `Announcements` |
 | `data-category-id` | `DIC_kwDOWp_Ooc4DO6Ma` |
-| `data-mapping` | `pathname` |
+| `data-mapping` | `specific` (`data-term` = frozen post/page title) |
 | `data-strict` | `1` |
 | `data-lang` | `zh-CN` |
 | `data-loading` | `lazy` |
@@ -18,13 +18,14 @@ GitHub Discussions comment store and lightweight WordPress plugins for **https:/
 
 ## WordPress Plugins
 
-### 1. `Sakurairo Giscus Comments` — v1.2.2
+### 1. `Sakurairo Giscus Comments` — v1.2.3
 
 Download: [`wordpress-plugin/sakurairo-giscus-comments.zip`](https://github.com/init-new-world/blog-comments/raw/main/wordpress-plugin/sakurairo-giscus-comments.zip) (source in [`wordpress-plugin/sakurairo-giscus-comments/`](wordpress-plugin/sakurairo-giscus-comments/)).
 
 - **Mode switch** under **Settings → Giscus 评论** (`giscus` / `native` / `off`) with server-side `403` native comment blocking and WP Admin **评论** menu preserved.
 - **Per-page comment policy** (`per_page` / `all` / `none`, default `per_page`).
-- **Visual theme switch** (`Sakurairo 磨砂定制主题` / `GitHub 原生默认主题`) with frosted-glass card, CORS-enabled custom light/dark CSS themes (`?sakurairo_giscus_css=light|dark&v=1.2.2`), code/math polish, and dark-mode `iframe` brightness fix.
+- **Visual theme switch** (`Sakurairo 磨砂定制主题` / `GitHub 原生默认主题`) with frosted-glass card, CORS-enabled custom light/dark CSS themes (`?sakurairo_giscus_css=light|dark&v=1.2.3`), code/math polish, and dark-mode `iframe` brightness fix.
+- **v1.2.3 readable Discussions titles**: switched from URL-encoded `pathname` to `data-mapping="specific"` with normalized post/page titles (`_sgc_term` frozen on first view so later title edits keep the same thread, duplicate titles disambiguated with ` #<post_id>`).
 - **v1.2.2 hint fix**: updated syntax hint to GitHub GFM Chinese-safe math syntax (`` $`x^2`$ `` and ```` ```math ````).
 
 ### 2. `Sakurairo Render Accelerator` — v1.1.0

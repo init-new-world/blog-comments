@@ -17,6 +17,9 @@ $sgc_light_theme = function_exists('sakurairo_giscus_get_theme_url')
 $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
     ? sakurairo_giscus_get_theme_url('dark')
     : 'dark';
+$sgc_term = function_exists('sakurairo_giscus_get_discussion_term')
+    ? sakurairo_giscus_get_discussion_term()
+    : '';
 ?>
 <section id="comments" class="comments sgc-section" aria-label="评论与讨论">
     <style>
@@ -247,6 +250,7 @@ $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
         var loader = section.querySelector('.sgc-loading');
         var lightTheme = <?php echo wp_json_encode($sgc_light_theme); ?>;
         var darkTheme = <?php echo wp_json_encode($sgc_dark_theme); ?>;
+        var discussionTerm = <?php echo wp_json_encode($sgc_term, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE); ?>;
 
         function getTheme() {
             return document.body && document.body.classList.contains('dark') ? darkTheme : lightTheme;
@@ -275,7 +279,12 @@ $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
         script.setAttribute('data-repo-id', 'R_kgDOWp_OoQ');
         script.setAttribute('data-category', 'Announcements');
         script.setAttribute('data-category-id', 'DIC_kwDOWp_Ooc4DO6Ma');
-        script.setAttribute('data-mapping', 'pathname');
+        if (discussionTerm) {
+            script.setAttribute('data-mapping', 'specific');
+            script.setAttribute('data-term', discussionTerm);
+        } else {
+            script.setAttribute('data-mapping', 'pathname');
+        }
         script.setAttribute('data-strict', '1');
         script.setAttribute('data-reactions-enabled', '1');
         script.setAttribute('data-emit-metadata', '0');

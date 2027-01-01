@@ -3,7 +3,7 @@
  * Plugin Name: Sakurairo Giscus Comments
  * Plugin URI: https://github.com/init-new-world/blog-comments
  * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with per-page control, custom Sakurairo frosted-glass themes, server-side native comment blocking, and automatic light/dark sync.
- * Version: 1.2.2
+ * Version: 1.2.3
  * Author: init-new-world
  * License: MIT
  */
@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const SAKURAIRO_GISCUS_VERSION = '1.2.2';
+const SAKURAIRO_GISCUS_VERSION = '1.2.3';
 const SAKURAIRO_GISCUS_OPTION_MODE = 'sakurairo_giscus_mode';
 const SAKURAIRO_GISCUS_OPTION_PAGES_LEGACY = 'sakurairo_giscus_enable_pages';
 const SAKURAIRO_GISCUS_OPTION_PAGES_MODE = 'sakurairo_giscus_pages_mode';
@@ -104,6 +104,79 @@ function sakurairo_giscus_get_theme_url(string $variant): string {
         ],
         home_url('/')
     );
+}
+
+/**
+ * Normalize a post/page title (or fallback path) into a clean, readable Giscus discussion term.
+ */
+function sakurairo_giscus_normalize_term(string $raw_title, string $fallback_path = '', int $post_id = 0): string {
+    $clean = function_exists('wp_strip_all_tags') ? wp_strip_all_tags($raw_title) : strip_tags($raw_title);
+    $clean = html_entity_decode($clean, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $clean = preg_replace('/\s+/u', ' ', trim($clean)) ?? trim($clean);
+    if ($clean !== '') {
+        $sliced = function_exists('mb_substr') ? mb_substr($clean, 0, 250, 'UTF-8') : substr($clean, 0, 250);
+        return rtrim($sliced);
+    }
+
+    $path = trim(rawurldecode($fallback_path), '/');
+    $path = preg_replace('/\s+/u', ' ', $path) ?? $path;
+    if ($path !== '') {
+        $sliced = function_exists('mb_substr') ? mb_substr($path, 0, 250, 'UTF-8') : substr($path, 0, 250);
+        return rtrim($sliced);
+    }
+
+    return $post_id > 0 ? 'post-' . $post_id : 'home';
+}
+
+/**
+ * Resolve (and freeze in `_sgc_term` post meta) the Giscus discussion term for a WordPress post/page.
+ * Freezing ensures later title edits do not silently orphan existing comment threads;
+ * duplicate titles are disambiguated with ` #<post_id>`.
+ */
+function sakurairo_giscus_get_discussion_term(?int $post_id = null): string {
+    $id = $post_id !== null ? $post_id : (int) get_queried_object_id();
+    if ($id === 0 && function_exists('get_the_ID')) {
+        $id = (int) get_the_ID();
+    }
+
+    if ($id > 0 && function_exists('get_post_meta')) {
+        $frozen = (string) get_post_meta($id, '_sgc_term', true);
+        if ($frozen !== '') {
+            return $frozen;
+        }
+    }
+
+    $raw_title = ($id > 0 && function_exists('get_post_field'))
+        ? (string) get_post_field('post_title', $id, 'raw')
+        : '';
+
+    $fallback_path = ($id > 0 && function_exists('get_permalink'))
+        ? (string) parse_url((string) get_permalink($id), PHP_URL_PATH)
+        : '';
+
+    $term = sakurairo_giscus_normalize_term($raw_title, $fallback_path, $id);
+
+    if ($id > 0 && $raw_title !== '') {
+        if (function_exists('get_posts')) {
+            $dups = get_posts([
+                'post_type' => ['post', 'page'],
+                'post_status' => 'any',
+                'title' => $raw_title,
+                'fields' => 'ids',
+                'post__not_in' => [$id],
+                'posts_per_page' => 1,
+                'no_found_rows' => true,
+            ]);
+            if (is_array($dups) && count($dups) > 0) {
+                $term .= ' #' . $id;
+            }
+        }
+        if (function_exists('add_post_meta')) {
+            add_post_meta($id, '_sgc_term', $term, true);
+        }
+    }
+
+    return $term;
 }
 
 /**
