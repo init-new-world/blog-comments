@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Sakurairo Giscus Comments
  * Plugin URI: https://github.com/init-new-world/blog-comments
- * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with server-side native comment blocking and automatic Sakurairo light/dark theme sync.
- * Version: 1.1.0
+ * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with custom Sakurairo frosted-glass themes, server-side native comment blocking, and automatic light/dark sync.
+ * Version: 1.2.0
  * Author: init-new-world
  * License: MIT
  */
@@ -12,9 +12,12 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+const SAKURAIRO_GISCUS_VERSION = '1.2.0';
 const SAKURAIRO_GISCUS_OPTION_MODE = 'sakurairo_giscus_mode';
 const SAKURAIRO_GISCUS_OPTION_PAGES = 'sakurairo_giscus_enable_pages';
+const SAKURAIRO_GISCUS_OPTION_THEME_STYLE = 'sakurairo_giscus_theme_style';
 const SAKURAIRO_GISCUS_VALID_MODES = ['giscus', 'native', 'off'];
+const SAKURAIRO_GISCUS_VALID_THEME_STYLES = ['sakurairo', 'github'];
 
 /**
  * Sanitize comment mode strictly to the allowed enum values.
@@ -28,6 +31,20 @@ function sakurairo_giscus_sanitize_mode($raw): string {
         return $value;
     }
     return 'giscus';
+}
+
+/**
+ * Sanitize theme style strictly to allowed enum values.
+ *
+ * @param mixed $raw Raw option value.
+ * @return string One of 'sakurairo', 'github'.
+ */
+function sakurairo_giscus_sanitize_theme_style($raw): string {
+    $value = is_string($raw) ? trim($raw) : '';
+    if (in_array($value, SAKURAIRO_GISCUS_VALID_THEME_STYLES, true)) {
+        return $value;
+    }
+    return 'sakurairo';
 }
 
 /**
@@ -46,6 +63,58 @@ function sakurairo_giscus_sanitize_bool($raw): int {
 function sakurairo_giscus_get_mode(): string {
     return sakurairo_giscus_sanitize_mode(get_option(SAKURAIRO_GISCUS_OPTION_MODE, 'giscus'));
 }
+
+/**
+ * Get the active Giscus iframe theme style.
+ */
+function sakurairo_giscus_get_theme_style(): string {
+    return sakurairo_giscus_sanitize_theme_style(get_option(SAKURAIRO_GISCUS_OPTION_THEME_STYLE, 'sakurairo'));
+}
+
+/**
+ * Return the Giscus theme identifier or CORS-enabled custom CSS URL for a light/dark variant.
+ */
+function sakurairo_giscus_get_theme_url(string $variant): string {
+    $normalized = $variant === 'dark' ? 'dark' : 'light';
+    if (sakurairo_giscus_get_theme_style() === 'github') {
+        return $normalized;
+    }
+    return add_query_arg(
+        [
+            'sakurairo_giscus_css' => $normalized,
+            'v' => SAKURAIRO_GISCUS_VERSION,
+        ],
+        home_url('/')
+    );
+}
+
+/**
+ * Serve custom Giscus CSS files with CORS headers so giscus.app iframe can load them cleanly.
+ */
+function sakurairo_giscus_maybe_serve_theme_css(): void {
+    if (!isset($_GET['sakurairo_giscus_css'])) {
+        return;
+    }
+    $variant = $_GET['sakurairo_giscus_css'];
+    if (!is_string($variant) || !in_array($variant, ['light', 'dark'], true)) {
+        status_header(404);
+        exit;
+    }
+    $file = plugin_dir_path(__FILE__) . 'themes/sakurairo-' . $variant . '.css';
+    if (!file_exists($file)) {
+        status_header(404);
+        exit;
+    }
+    header('Content-Type: text/css; charset=utf-8');
+    header('Access-Control-Allow-Origin: *');
+    header('Cache-Control: public, max-age=86400');
+    header('Vary: Origin');
+    header('X-Content-Type-Options: nosniff');
+    readfile($file);
+    exit;
+}
+
+add_action('init', 'sakurairo_giscus_maybe_serve_theme_css', 1);
 
 /**
  * Check whether this is a frontend (non-admin, non-REST, non-AJAX) request.
@@ -223,12 +292,21 @@ add_action('admin_init', static function (): void {
             'default' => 0,
         ]
     );
+    register_setting(
+        'sakurairo_giscus_settings',
+        SAKURAIRO_GISCUS_OPTION_THEME_STYLE,
+        [
+            'type' => 'string',
+            'sanitize_callback' => 'sakurairo_giscus_sanitize_theme_style',
+            'default' => 'sakurairo',
+        ]
+    );
 
     add_settings_section(
         'sakurairo_giscus_main',
-        '评论系统模式',
+        '评论系统模式与外观',
         static function (): void {
-            echo '<p>在这里随时切换博客的评论系统，无需修改 CSS 或主题文件。后台左侧「评论」菜单始终保留，方便查阅历史原生评论。</p>';
+            echo '<p>在这里随时切换博客的评论系统与外观风格，无需修改 CSS 或主题文件。后台左侧「评论」菜单始终保留，方便查阅历史原生评论。</p>';
         },
         'sakurairo-giscus-comments'
     );
@@ -258,6 +336,39 @@ add_action('admin_init', static function (): void {
                 printf(
                     '<label style="display:block;margin-bottom:10px;"><input type="radio" name="%s" value="%s" %s /> <strong>%s</strong><br /><span class="description" style="margin-left:24px;display:inline-block;">%s</span></label>',
                     esc_attr(SAKURAIRO_GISCUS_OPTION_MODE),
+                    esc_attr($value),
+                    $checked,
+                    esc_html($meta['title']),
+                    esc_html($meta['desc'])
+                );
+            }
+            echo '</fieldset>';
+        },
+        'sakurairo-giscus-comments',
+        'sakurairo_giscus_main'
+    );
+
+    add_settings_field(
+        SAKURAIRO_GISCUS_OPTION_THEME_STYLE,
+        '评论外观风格',
+        static function (): void {
+            $style = sakurairo_giscus_get_theme_style();
+            $choices = [
+                'sakurairo' => [
+                    'title' => 'Sakurairo 磨砂定制主题（推荐）',
+                    'desc' => '透明画布无缝融入毛玻璃卡片，配色与字体对齐博客（深灰/藏蓝 + Noto Sans SC / Fira Code），并自动修复夜间模式 iframe 变暗问题。',
+                ],
+                'github' => [
+                    'title' => 'GitHub 原生默认主题',
+                    'desc' => '使用 Giscus 官方 light / dark 主题（保留外层毛玻璃卡片）。',
+                ],
+            ];
+            echo '<fieldset>';
+            foreach ($choices as $value => $meta) {
+                $checked = checked($style, $value, false);
+                printf(
+                    '<label style="display:block;margin-bottom:10px;"><input type="radio" name="%s" value="%s" %s /> <strong>%s</strong><br /><span class="description" style="margin-left:24px;display:inline-block;">%s</span></label>',
+                    esc_attr(SAKURAIRO_GISCUS_OPTION_THEME_STYLE),
                     esc_attr($value),
                     $checked,
                     esc_html($meta['title']),

@@ -1,0 +1,81 @@
+/* Sakurairo Light theme for Giscus (blog.finalize.ink) */
+/*! MIT License
+ * Copyright (c) 2018 GitHub Inc.
+ * https://github.com/primer/primitives/blob/main/LICENSE
+ */main{--color-prettylights-syntax-comment:#6e7781;--color-prettylights-syntax-constant:#0550ae;--color-prettylights-syntax-entity:#8250df;--color-prettylights-syntax-storage-modifier-import:#24292f;--color-prettylights-syntax-entity-tag:#116329;--color-prettylights-syntax-keyword:#cf222e;--color-prettylights-syntax-string:#0a3069;--color-prettylights-syntax-variable:#953800;--color-prettylights-syntax-brackethighlighter-unmatched:#82071e;--color-prettylights-syntax-invalid-illegal-text:#f6f8fa;--color-prettylights-syntax-invalid-illegal-bg:#82071e;--color-prettylights-syntax-carriage-return-text:#f6f8fa;--color-prettylights-syntax-carriage-return-bg:#cf222e;--color-prettylights-syntax-string-regexp:#116329;--color-prettylights-syntax-markup-list:#3b2300;--color-prettylights-syntax-markup-heading:#0550ae;--color-prettylights-syntax-markup-italic:#24292f;--color-prettylights-syntax-markup-bold:#24292f;--color-prettylights-syntax-markup-deleted-text:#82071e;--color-prettylights-syntax-markup-deleted-bg:#ffebe9;--color-prettylights-syntax-markup-inserted-text:#116329;--color-prettylights-syntax-markup-inserted-bg:#dafbe1;--color-prettylights-syntax-markup-changed-text:#953800;--color-prettylights-syntax-markup-changed-bg:#ffd8b5;--color-prettylights-syntax-markup-ignored-text:#eaeef2;--color-prettylights-syntax-markup-ignored-bg:#0550ae;--color-prettylights-syntax-meta-diff-range:#8250df;--color-prettylights-syntax-brackethighlighter-angle:#57606a;--color-prettylights-syntax-sublimelinter-gutter-mark:#8c959f;--color-prettylights-syntax-constant-other-reference-link:#0a3069;--color-btn-text:#24292f;--color-btn-bg:rgba(245, 246, 249, 0.9);--color-btn-border:rgba(80, 80, 80, 0.14);--color-btn-shadow:0 1px 0 #1f23280a;--color-btn-inset-shadow:inset 0 1px 0 #ffffff40;--color-btn-hover-bg:rgba(236, 238, 244, 0.95);--color-btn-hover-border:rgba(80, 80, 80, 0.22);--color-btn-active-bg:#ebecf0;--color-btn-active-border:#1f232826;--color-btn-selected-bg:#eeeff2;--color-btn-primary-text:#ffffff;--color-btn-primary-bg:#2b314d;--color-btn-primary-border:rgba(0, 8, 99, 0.18);--color-btn-primary-shadow:0 1px 0 #1f23281a;--color-btn-primary-inset-shadow:inset 0 1px 0 #ffffff08;--color-btn-primary-hover-bg:#000863;--color-btn-primary-hover-border:rgba(0, 8, 99, 0.28);--color-btn-primary-selected-bg:#000547;--color-btn-primary-selected-shadow:inset 0 1px 0 #002d1133;--color-btn-primary-disabled-text:rgba(255, 255, 255, 0.85);--color-btn-primary-disabled-bg:rgba(43, 49, 77, 0.45);--color-btn-primary-disabled-border:#1f232826;--color-action-list-item-default-hover-bg:#d0d7de52;--color-segmented-control-bg:rgba(236, 238, 244, 0.85);--color-segmented-control-button-bg:#fff;--color-segmented-control-button-selected-border:#8c959f;--color-fg-default:#262629;--color-fg-muted:#6c6c75;--color-fg-subtle:#8b8b96;--color-canvas-default:transparent;--color-canvas-overlay:#ffffff;--color-canvas-inset:rgba(244, 245, 248, 0.72);--color-canvas-subtle:rgba(244, 245, 248, 0.78);--color-border-default:rgba(80, 80, 80, 0.14);--color-border-muted:rgba(80, 80, 80, 0.09);--color-neutral-muted:#afb8c133;--color-accent-fg:#1b2a7a;--color-accent-emphasis:#000863;--color-accent-muted:rgba(0, 8, 99, 0.25);--color-accent-subtle:rgba(0, 8, 99, 0.06);--color-success-fg:#1a7f37;--color-attention-fg:#9a6700;--color-attention-muted:#d4a72c66;--color-attention-subtle:#fff8c5;--color-danger-fg:#d1242f;--color-danger-muted:#ff818266;--color-danger-subtle:#ffebe9;--color-primer-shadow-inset:inset 0 1px 0 #d0d7de33;--color-scale-gray-1:rgba(232, 234, 242, 0.9);--color-scale-blue-1:rgba(27, 42, 122, 0.16);
+
+  /*! Extensions from @primer/css/alerts/flash.scss */--color-social-reaction-bg-hover:var(--color-scale-gray-1);--color-social-reaction-bg-reacted-hover:var(--color-scale-blue-1)}main .pagination-loader-container{background-image:url(https://github.com/images/modules/pulls/progressive-disclosure-line.svg)}main .gsc-loading-image{background-image:url(https://github.githubassets.com/images/mona-loading-default.gif)}
+
+/* Sakurairo Giscus structural polish */
+main {
+  font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main code,
+main pre,
+main .text-mono {
+  font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+main .gsc-comments-count,
+main .gsc-header {
+  font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+main .gsc-comment-box,
+main .gsc-comment > .color-bg-primary,
+main .gsc-reply-box,
+main .gsc-comment-box-textarea,
+main .gsc-comment-box-preview {
+  border-radius: 12px;
+}
+main .gsc-comment-box-tabs {
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+main .gsc-comment-box-textarea {
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+main .btn,
+main .gsc-comment-box-btn,
+main .gsc-direct-reaction-button,
+main .gsc-social-reaction-summary-item,
+main .gsc-emoji-button {
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
+}
+main .btn {
+  border-radius: 8px;
+}
+main .gsc-social-reaction-summary-item,
+main .gsc-direct-reaction-button {
+  border-radius: 999px;
+}
+main .gsc-comment-box-textarea:focus {
+  outline: none;
+}
+main .gsc-comment blockquote {
+  border-left-width: 3px;
+  border-radius: 0 6px 6px 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+main .gsc-comment .gsc-comment-content {
+  line-height: 1.7;
+}
+main .gsc-timeline {
+  gap: 14px;
+}
+main .gsc-comment-author-avatar img {
+  border-radius: 999px;
+}
+
+main .gsc-comment-box-textarea:focus {
+  background-color: #ffffff;
+  border-color: #1b2a7a;
+  box-shadow: 0 0 0 3px rgba(0, 8, 99, 0.10);
+}
+main .gsc-comment > .color-bg-primary {
+  background-color: rgba(255, 255, 255, 0.55);
+}
+main .gsc-comment blockquote {
+  border-left-color: #1b2a7a;
+  background-color: rgba(0, 8, 99, 0.03);
+}
