@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Sakurairo Render Accelerator
  * Plugin URI: https://github.com/init-new-world/blog-comments
- * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head>, loading Google Fonts asynchronously, and automatically appending stat-based MD5 fingerprints (?v=) to local /wp-content/uploads/ media assets for safe long-term Cloudflare caching.
- * Version: 1.1.0
+ * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head>, loading Google Fonts asynchronously, automatically appending stat-based MD5 fingerprints (?v=) to local /wp-content/uploads/ media assets, and racing direct Unsplash backgrounds against a Cloudflare-cached proxy with a session circuit breaker.
+ * Version: 1.2.0
  * Author: init-new-world
  * License: MIT
  */
@@ -15,8 +15,13 @@ if (!defined('ABSPATH')) {
 const SAKURAIRO_ACCEL_OPTION_PRELOAD = 'sakurairo_accel_preload_githuber';
 const SAKURAIRO_ACCEL_OPTION_FONTS = 'sakurairo_accel_google_fonts';
 const SAKURAIRO_ACCEL_OPTION_MEDIA_HASH = 'sakurairo_accel_media_hash';
+const SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED = 'sakurairo_accel_bg_hedge_enabled';
+const SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS = 'sakurairo_accel_bg_hedge_ms';
+const SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN = 'sakurairo_accel_bg_breaker_min';
+const SAKURAIRO_ACCEL_OPTION_BG_PROXY_FORMAT = 'sakurairo_accel_bg_proxy_format';
 const SAKURAIRO_ACCEL_MEDIA_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'ico', 'woff2', 'woff', 'ttf', 'otf'];
 const SAKURAIRO_ACCEL_VALID_FONT_MODES = ['async_loli', 'async_only', 'keep'];
+const SAKURAIRO_ACCEL_VALID_PROXY_FORMATS = ['webp', 'avif', 'jpg', 'auto'];
 const SAKURAIRO_ACCEL_MAX_LANG_CHUNKS = 8;
 
 /**
@@ -44,10 +49,63 @@ function sakurairo_accel_sanitize_font_mode($raw): string {
 }
 
 /**
+ * Sanitize background hedge delay in milliseconds (clamped 100..8000, default 500).
+ *
+ * @param mixed $raw Raw option value.
+ */
+function sakurairo_accel_sanitize_hedge_ms($raw): int {
+    if (!is_numeric($raw)) {
+        return 500;
+    }
+    $val = (int) round((float) $raw);
+    return max(100, min(8000, $val));
+}
+
+/**
+ * Sanitize background session circuit breaker duration in minutes (clamped 0..1440, default 15).
+ *
+ * @param mixed $raw Raw option value.
+ */
+function sakurairo_accel_sanitize_breaker_min($raw): int {
+    if (!is_numeric($raw)) {
+        return 15;
+    }
+    $val = (int) round((float) $raw);
+    return max(0, min(1440, $val));
+}
+
+/**
+ * Sanitize proxy image format strictly to allowed enum values.
+ *
+ * @param mixed $raw Raw option value.
+ */
+function sakurairo_accel_sanitize_proxy_format($raw): string {
+    $value = is_string($raw) ? strtolower(trim($raw)) : '';
+    if (in_array($value, SAKURAIRO_ACCEL_VALID_PROXY_FORMATS, true)) {
+        return $value;
+    }
+    return 'webp';
+}
+
+/**
  * Get Google Fonts acceleration mode.
  */
 function sakurairo_accel_get_font_mode(): string {
     return sakurairo_accel_sanitize_font_mode(get_option(SAKURAIRO_ACCEL_OPTION_FONTS, 'async_loli'));
+}
+
+/**
+ * Get background-image hedged proxy configuration.
+ *
+ * @return array{enabled: bool, hedge_ms: int, breaker_min: int, proxy_format: string}
+ */
+function sakurairo_accel_get_bg_hedge_config(): array {
+    return [
+        'enabled' => (bool) get_option(SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED, 1),
+        'hedge_ms' => sakurairo_accel_sanitize_hedge_ms(get_option(SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS, 500)),
+        'breaker_min' => sakurairo_accel_sanitize_breaker_min(get_option(SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN, 15)),
+        'proxy_format' => sakurairo_accel_sanitize_proxy_format(get_option(SAKURAIRO_ACCEL_OPTION_BG_PROXY_FORMAT, 'webp')),
+    ];
 }
 
 /**
@@ -613,7 +671,467 @@ function sakurairo_accel_fingerprint_uploads_in_buffer(string $html): string {
 }
 
 /**
- * Start unified output buffer for non-blocking Google Fonts and media MD5 fingerprinting.
+ * Upgrade the existing <script id="sakurairo-background-start"> inline loader to race direct
+ * images.unsplash.com loads against the Cloudflare-cached unsplash.finalize.ink proxy using a
+ * configurable staggered hedge delay and sessionStorage circuit breaker.
+ *
+ * Fail-safe: returns the original HTML unchanged if disabled, absent, or unparseable.
+ *
+ * @param string $html      Full HTML document.
+ * @param array{enabled: bool, hedge_ms: int, breaker_min: int, proxy_format: string} $bg_config
+ */
+function sakurairo_accel_upgrade_background_script_html(string $html, array $bg_config): string {
+    if (empty($bg_config['enabled']) || stripos($html, 'sakurairo-background-start') === false) {
+        return $html;
+    }
+
+    $pattern = '~(<script\b[^>]*\bid=["\']sakurairo-background-start["\'][^>]*)>([^<]*+(?:<(?!\/script\b)[^<]*+)*+)<\/script\s*>~i';
+
+    $result = preg_replace_callback(
+        $pattern,
+        static function (array $m) use ($bg_config): string {
+            $open_tag = $m[1];
+            $inner = $m[2];
+            $origin = 'https://unsplash.finalize.ink';
+            if (preg_match('/const\s+origin\s*=\s*([\'"])(https?:\/\/[^\'"]+)\1\s*;/', $inner, $om)) {
+                $origin = rtrim($om[2], '/');
+            }
+
+            if (!preg_match('/\}\)\s*\((\{[\s\S]*\})\)\s*;\s*$/', $inner, $sm)) {
+                return $m[0];
+            }
+
+            $settings = json_decode($sm[1], true);
+            if (!is_array($settings)) {
+                return $m[0];
+            }
+            if (array_key_exists('enabled', $settings) && $settings['enabled'] === false) {
+                return $m[0];
+            }
+
+            $accel = [
+                'origin' => $origin,
+                'hedgeMs' => sakurairo_accel_sanitize_hedge_ms($bg_config['hedge_ms'] ?? 500),
+                'breakerMs' => sakurairo_accel_sanitize_breaker_min($bg_config['breaker_min'] ?? 15) * 60000,
+                'proxyFormat' => sakurairo_accel_sanitize_proxy_format($bg_config['proxy_format'] ?? 'webp'),
+            ];
+
+            $flags = JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+            $settings_json = json_encode($settings, $flags);
+            $accel_json = json_encode($accel, $flags);
+            if (!is_string($settings_json) || !is_string($accel_json)) {
+                return $m[0];
+            }
+
+            $tag = stripos($open_tag, 'data-accel=') === false
+                ? $open_tag . ' data-accel="1.2.0">'
+                : $open_tag . '>';
+
+            return $tag
+                . sakurairo_accel_build_bg_script_js($settings_json, $accel_json)
+                . '</script>';
+        },
+        $html,
+        1
+    );
+
+    return $result ?? $html;
+}
+
+/**
+ * Build the upgraded background-image loader JavaScript with hedged direct/proxy racing.
+ */
+function sakurairo_accel_build_bg_script_js(string $settings_json, string $accel_json): string {
+    return <<<JS
+;(function (settings, accel) {
+    const origin = accel.origin;
+    const BREAKER_KEY = 'sakurairo_accel_unsplash_proxy_until';
+
+    function isProxyPreferred() {
+        if (!accel.breakerMs || accel.breakerMs <= 0) return false;
+        try {
+            const until = Number(window.sessionStorage.getItem(BREAKER_KEY) || 0);
+            if (until > Date.now()) return true;
+            if (until) window.sessionStorage.removeItem(BREAKER_KEY);
+        } catch (_) {}
+        return false;
+    }
+
+    function markProxyPreferred() {
+        if (!accel.breakerMs || accel.breakerMs <= 0) return;
+        try {
+            window.sessionStorage.setItem(BREAKER_KEY, String(Date.now() + accel.breakerMs));
+        } catch (_) {}
+    }
+
+    function clearProxyPreferred() {
+        try {
+            window.sessionStorage.removeItem(BREAKER_KEY);
+        } catch (_) {}
+    }
+
+    function endpoint() {
+        const w = window.innerWidth, h = window.innerHeight;
+        const short = Math.min(w, h), long = Math.max(w, h);
+        const save = settings.save && navigator.connection && navigator.connection.saveData;
+        if (short <= 600 && long <= 1200) {
+            return h > w ? settings.phone : settings.wide;
+        }
+        if (h > w) return save ? settings.phone : settings.portrait;
+        if (save) return settings.lite;
+        if (w <= 1400 && w / h < 1.55) return settings.tablet;
+        const pixels = w * (window.devicePixelRatio || 1);
+        if (pixels >= 3500 && w >= 1700) return settings.uhd;
+        if (pixels >= 2200) return settings.qhd;
+        return settings.desktop;
+    }
+
+    const target = () => cfg.site_bg_as_cover ? document.body : document.querySelector('.centerbg');
+    let desired = endpoint();
+    let current = null, pending = null;
+    let preload = settings.home;
+    let cfg = {site_bg_as_cover: settings.body, cover_api: origin + desired};
+    window.finalizeSakuraBind = function (theme) {
+        if (!theme || ![origin + '/random/desktop', origin + '/random/mobile'].includes(theme.cover_api)) return;
+        cfg = theme;
+        cfg.cache_cover = false;
+        cfg.cover_api = origin + desired;
+        if (current && target()) paint(target());
+    };
+
+    function paint(el) {
+        el.style.backgroundImage = 'url("' + current.url + '")';
+        el.dataset.sakuraPhoto = current.id;
+        el.dataset.sakuraSource = current.source || 'direct';
+        document.dispatchEvent(new CustomEvent('coverBG_change', {detail: current.url}));
+    }
+
+    function apiURL(size, id) {
+        const url = new URL(size, origin);
+        if (url.pathname !== '/random') url.searchParams.set('preset', url.pathname.split('/').pop());
+        url.pathname = '/random/meta';
+        if (id) url.searchParams.set('photo_id', id);
+        return url;
+    }
+
+    function proxyImageURL(size, id) {
+        const url = new URL(size, origin);
+        if (url.pathname !== '/random') url.searchParams.set('preset', url.pathname.split('/').pop());
+        url.pathname = '/random';
+        url.searchParams.set('photo_id', id);
+        if (accel.proxyFormat && accel.proxyFormat !== 'auto') {
+            url.searchParams.set('fm', accel.proxyFormat);
+        }
+        return url.href;
+    }
+
+    function decode(url, signal, priority = 'high', timeoutMs = 8000) {
+        return new Promise((resolve, reject) => {
+            if (signal && signal.aborted) {
+                reject(new Error('aborted'));
+                return;
+            }
+            const img = new Image();
+            img.fetchPriority = priority;
+            let settled = false;
+            let timer = null;
+            const cleanup = () => {
+                if (timer !== null) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+                if (signal) signal.removeEventListener('abort', onAbort);
+            };
+            const cancel = (reason) => {
+                cleanup();
+                try { img.removeAttribute('src'); } catch (_) {}
+                if (!settled) {
+                    settled = true;
+                    reject(new Error(reason));
+                }
+            };
+            const onAbort = () => cancel('aborted');
+            if (signal) signal.addEventListener('abort', onAbort, {once: true});
+            timer = setTimeout(() => cancel('timeout'), timeoutMs);
+            img.src = url;
+            img.decode().then(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(img);
+            }, (err) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(err || new Error('decode failed'));
+            });
+        });
+    }
+
+    async function raceDirectAndProxy(cdnHref, proxyHref, signal, preview, previewHref, proxyPreviewHref, onPreview) {
+        if (isProxyPreferred()) {
+            const breakerCtrl = new AbortController();
+            const onAbort = () => breakerCtrl.abort();
+            if (signal.aborted) throw new Error('aborted');
+            signal.addEventListener('abort', onAbort, {once: true});
+            let breakerDone = false;
+            try {
+                if (preview && proxyPreviewHref) {
+                    decode(proxyPreviewHref, breakerCtrl.signal, 'high', 8000).then((img) => {
+                        if (!breakerDone && !signal.aborted) onPreview(img, 'proxy');
+                    }).catch(() => {});
+                }
+                const img = await decode(proxyHref, breakerCtrl.signal, preview ? 'low' : 'high', 8000);
+                breakerDone = true;
+                breakerCtrl.abort();
+                return {img, source: 'proxy'};
+            } catch (err) {
+                breakerDone = true;
+                breakerCtrl.abort();
+                if (signal.aborted) throw err;
+                clearProxyPreferred();
+                const img = await decode(cdnHref, signal, 'high', 8000);
+                return {img, source: 'direct'};
+            } finally {
+                signal.removeEventListener('abort', onAbort);
+            }
+        }
+
+        const directCtrl = new AbortController();
+        const proxyCtrl = new AbortController();
+        let winner = null;
+        let proxyStarted = false;
+        let directFailed = false;
+        let proxyFailed = false;
+        let directErr = null;
+        let proxyErr = null;
+        let hedgeTimer = null;
+
+        const clearHedge = () => {
+            if (hedgeTimer !== null) {
+                clearTimeout(hedgeTimer);
+                hedgeTimer = null;
+            }
+        };
+
+        return new Promise((resolve, reject) => {
+            const detachParent = () => signal.removeEventListener('abort', onParentAbort);
+            const onParentAbort = () => {
+                clearHedge();
+                directCtrl.abort();
+                proxyCtrl.abort();
+                detachParent();
+                if (!winner) reject(new Error('aborted'));
+            };
+            if (signal.aborted) {
+                onParentAbort();
+                return;
+            }
+            signal.addEventListener('abort', onParentAbort, {once: true});
+
+            const finish = (img, source) => {
+                if (winner || signal.aborted) return;
+                winner = source;
+                clearHedge();
+                detachParent();
+                directCtrl.abort();
+                proxyCtrl.abort();
+                if (source === 'proxy') {
+                    markProxyPreferred();
+                }
+                resolve({img, source});
+            };
+
+            const maybeReject = () => {
+                if (!winner && directFailed && proxyFailed) {
+                    clearHedge();
+                    detachParent();
+                    reject(proxyErr || directErr || new Error('Both direct and proxy failed'));
+                }
+            };
+
+            const startProxy = () => {
+                if (winner || proxyStarted || signal.aborted) return;
+                proxyStarted = true;
+                clearHedge();
+                decode(proxyHref, proxyCtrl.signal, preview ? 'low' : 'high', 8000).then((img) => {
+                    finish(img, 'proxy');
+                }, (err) => {
+                    proxyFailed = true;
+                    proxyErr = err;
+                    maybeReject();
+                });
+            };
+
+            if (preview && previewHref) {
+                decode(previewHref, directCtrl.signal, 'high', 8000).then((img) => {
+                    if (winner || signal.aborted) return;
+                    if (!proxyStarted) clearHedge();
+                    onPreview(img, 'direct');
+                }).catch(() => {});
+            }
+
+            hedgeTimer = setTimeout(startProxy, accel.hedgeMs);
+
+            decode(cdnHref, directCtrl.signal, preview ? 'low' : 'high', 8000).then((img) => {
+                finish(img, 'direct');
+            }, (err) => {
+                directFailed = true;
+                directErr = err;
+                if (!winner && !signal.aborted) {
+                    clearHedge();
+                    startProxy();
+                }
+                maybeReject();
+            });
+        });
+    }
+
+    async function loadPhoto(randomize) {
+        if (!randomize && !current) return;
+        if (pending) pending.abort();
+        const request = pending = new AbortController();
+        const {signal} = request;
+        const size = desired;
+        let id = randomize ? null : current.id;
+        let proxyTried = false;
+        const url = apiURL(size, id);
+        const show = (img, actual, source) => {
+            if (signal.aborted) return;
+            current = {id, size: actual, url: img.src, source: source || 'direct'};
+            const el = target();
+            if (el) paint(el);
+        };
+        try {
+            const first = preload;
+            preload = false;
+            const response = await fetch(first ? origin + '/random/meta' : url, {signal, priority: 'high'});
+            if (!response.ok) throw Error('Metadata unavailable');
+            const meta = await response.json();
+            if (!meta.photo_id || (id && meta.photo_id !== id)) throw Error('Photo mismatch');
+            id = meta.photo_id;
+            const proxyHref = proxyImageURL(size, id);
+            const cdn = new URL(meta.url);
+            if (cdn.origin !== 'https://images.unsplash.com') {
+                proxyTried = true;
+                const img = await decode(proxyHref, signal, 'high', 8000);
+                show(img, size, 'proxy');
+                return;
+            }
+            if (first) {
+                const [width, height] = settings.dimensions[size].split('×').map(Number);
+                cdn.searchParams.set('w', width);
+                cdn.searchParams.set('h', height);
+                cdn.searchParams.set('q', ['/random/card', '/random/mobile'].includes(size) ? 75 : 80);
+            }
+            cdn.searchParams.delete('fm');
+            cdn.searchParams.set('auto', 'format');
+            const preview = !current && Number(cdn.searchParams.get('w')) >= 2560 &&
+                !(navigator.connection && navigator.connection.saveData);
+            let previewHref = null;
+            let proxyPreviewHref = null;
+            if (preview) {
+                const small = new URL(cdn);
+                small.searchParams.set('w', '1920');
+                small.searchParams.set('h', '1080');
+                previewHref = small.href;
+                proxyPreviewHref = proxyImageURL(settings.desktop, id);
+            }
+            proxyTried = true;
+            const result = await raceDirectAndProxy(
+                cdn.href,
+                proxyHref,
+                signal,
+                preview,
+                previewHref,
+                proxyPreviewHref,
+                (img, source) => {
+                    if (pending === request && !current) show(img, settings.desktop, source || 'direct');
+                }
+            );
+            show(result.img, size, result.source);
+        } catch (error) {
+            if (signal.aborted) return;
+            if (id) {
+                if (!proxyTried) {
+                    try {
+                        const img = await decode(proxyImageURL(size, id), signal, 'high', 8000);
+                        show(img, size, 'proxy');
+                    } catch (_) { /* Keep the last decoded photo. */ }
+                }
+            } else if (!current) {
+                const el = target();
+                if (el) el.style.backgroundImage = 'url("' + origin + size + '")';
+            }
+        } finally {
+            if (pending === request) {
+                request.abort();
+                pending = null;
+                if (current && desired !== size && current.size !== desired) loadPhoto(false);
+            }
+        }
+    }
+
+    document.addEventListener('coverBG_change', function (event) {
+        if (current && event.detail === current.url) return;
+        if (cfg.cover_api !== origin + desired) return;
+        if (typeof event.detail !== 'string' || !event.detail.startsWith(origin + '/random')) return;
+        const el = target();
+        if (!el) return;
+        event.stopImmediatePropagation();
+        if (current) paint(el);
+        else {
+            el.style.backgroundImage = '';
+            if (!pending) loadPhoto(true);
+        }
+    }, true);
+    document.addEventListener('click', function (event) {
+        if (!event.target.closest?.('#bg-next, #bg-pre') || cfg.cover_api !== origin + desired) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        loadPhoto(true);
+    }, true);
+    if (preload) loadPhoto(true);
+    if (!settings.resize) return;
+    const viewport = () => ({
+        width: window.innerWidth, height: window.innerHeight,
+        scale: window.devicePixelRatio || 1,
+        save: !!(settings.save && navigator.connection && navigator.connection.saveData)
+    });
+    let previous = viewport();
+    let timer;
+    function refresh() {
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+            const metrics = viewport();
+            const widthChanged = Math.abs(metrics.width - previous.width) >= 32;
+            const desktopHeightChanged = !window.matchMedia('(pointer: coarse)').matches
+                && Math.abs(metrics.height - previous.height) >= 180;
+            if (!widthChanged && !desktopHeightChanged && metrics.scale === previous.scale
+                && metrics.save === previous.save) return;
+            previous = metrics;
+            const next = origin + endpoint();
+            if (cfg.cover_api !== origin + desired || next === cfg.cover_api) return;
+            desired = endpoint();
+            cfg.cover_api = next;
+            if (!pending && current && current.size !== desired
+                && target()?.style.backgroundImage.includes(current.url)) loadPhoto(false);
+        }, 400);
+    }
+    window.addEventListener('resize', refresh);
+    window.addEventListener('pageshow', refresh);
+    if (navigator.connection && navigator.connection.addEventListener) {
+        navigator.connection.addEventListener('change', function () {
+            clearProxyPreferred();
+            refresh();
+        });
+    }
+})({$settings_json}, {$accel_json});
+JS;
+}
+
+/**
+ * Start unified output buffer for non-blocking Google Fonts, media fingerprinting, and background hedging.
  */
 function sakurairo_accel_start_output_buffer(): void {
     if (
@@ -627,15 +1145,19 @@ function sakurairo_accel_start_output_buffer(): void {
     }
     $font_mode = sakurairo_accel_get_font_mode();
     $media_hash = (bool) get_option(SAKURAIRO_ACCEL_OPTION_MEDIA_HASH, 1);
-    if ($font_mode === 'keep' && !$media_hash) {
+    $bg_config = sakurairo_accel_get_bg_hedge_config();
+    if ($font_mode === 'keep' && !$media_hash && !$bg_config['enabled']) {
         return;
     }
-    ob_start(static function (string $buffer) use ($font_mode, $media_hash): string {
+    ob_start(static function (string $buffer) use ($font_mode, $media_hash, $bg_config): string {
         if ($font_mode !== 'keep') {
             $buffer = sakurairo_accel_rewrite_google_fonts_html($buffer, $font_mode);
         }
         if ($media_hash) {
             $buffer = sakurairo_accel_fingerprint_uploads_in_buffer($buffer);
+        }
+        if ($bg_config['enabled']) {
+            $buffer = sakurairo_accel_upgrade_background_script_html($buffer, $bg_config);
         }
         return $buffer;
     });
@@ -749,6 +1271,119 @@ add_action('admin_init', static function (): void {
         },
         'sakurairo-render-accelerator',
         'sakurairo_accel_main'
+    );
+
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED,
+        [
+            'type' => 'integer',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_bool',
+            'default' => 1,
+        ]
+    );
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS,
+        [
+            'type' => 'integer',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_hedge_ms',
+            'default' => 500,
+        ]
+    );
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN,
+        [
+            'type' => 'integer',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_breaker_min',
+            'default' => 15,
+        ]
+    );
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_BG_PROXY_FORMAT,
+        [
+            'type' => 'string',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_proxy_format',
+            'default' => 'webp',
+        ]
+    );
+
+    add_settings_section(
+        'sakurairo_accel_bg_section',
+        '背景图智能加速（直连优先 + 错峰竞速 + 会话熔断）',
+        static function (): void {
+            echo '<p>自动接管升级页面中的 <code>sakurairo-background-start</code> 脚本：优先直连 <code>images.unsplash.com</code>，超时未就绪或失败立即并发竞速 <code>unsplash.finalize.ink</code> 边缘缓存代理，谁先加载完就画谁，并按会话短期记住慢网状态。<br />配套 Cloudflare Cache Rule（<code>unsplash.finalize.ink</code>，Edge/Browser TTL 建议 7 天或 1 个月）：<br /><code>(http.host eq "unsplash.finalize.ink" and http.request.uri.path eq "/random" and http.request.uri.query contains "photo_id=" and http.request.uri.query contains "fm=")</code></p>';
+        },
+        'sakurairo-render-accelerator'
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED,
+        '启用背景图错峰竞速加速',
+        static function (): void {
+            $cfg = sakurairo_accel_get_bg_hedge_config();
+            printf(
+                '<label><input type="checkbox" name="%s" value="1" %s /> 开启直连优先 + 代理错峰竞速（推荐）</label><p class="description">关闭后原样保留现有的背景加载脚本。</p>',
+                esc_attr(SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED),
+                checked($cfg['enabled'] ? 1 : 0, 1, false)
+            );
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_bg_section'
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS,
+        '错峰竞速阈值 (ms)',
+        static function (): void {
+            $cfg = sakurairo_accel_get_bg_hedge_config();
+            printf(
+                '<input type="number" name="%s" value="%d" min="100" max="8000" step="50" class="small-text" /> 毫秒<p class="description">范围 100–8000，默认 <code>500</code> ms。直连超过此时间仍未解码完成，立即并发拉起代理竞速；若直连提前报错则 0 ms 秒切。</p>',
+                esc_attr(SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS),
+                (int) $cfg['hedge_ms']
+            );
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_bg_section'
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN,
+        '会话熔断时长 (分钟)',
+        static function (): void {
+            $cfg = sakurairo_accel_get_bg_hedge_config();
+            printf(
+                '<input type="number" name="%s" value="%d" min="0" max="1440" step="1" class="small-text" /> 分钟<p class="description">范围 0–1440，默认 <code>15</code> 分钟（填 <code>0</code> 关闭熔断）。一旦代理胜出，当前标签页会话内在此期间直接 0 ms 走代理吃 CF 边缘缓存；切换网络或到期自动恢复探测直连。</p>',
+                esc_attr(SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN),
+                (int) $cfg['breaker_min']
+            );
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_bg_section'
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_BG_PROXY_FORMAT,
+        '代理图片格式 (fm=)',
+        static function (): void {
+            $cfg = sakurairo_accel_get_bg_hedge_config();
+            $formats = [
+                'webp' => 'webp — 兼容性与缓存命中率最佳（推荐，所有设备共用同一份缓存）',
+                'avif' => 'avif — 体积最小（注意极少数旧浏览器可能不支持）',
+                'jpg' => 'jpg — 最高兼容性，体积相对较大',
+                'auto' => 'auto — 不附加 fm= 参数（注意 CF 免费版忽略 Vary: Accept）',
+            ];
+            printf('<select name="%s">', esc_attr(SAKURAIRO_ACCEL_OPTION_BG_PROXY_FORMAT));
+            foreach ($formats as $val => $label) {
+                $sel = $cfg['proxy_format'] === $val ? ' selected="selected"' : '';
+                printf('<option value="%s"%s>%s</option>', esc_attr($val), $sel, esc_html($label));
+            }
+            echo '</select>';
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_bg_section'
     );
 });
 

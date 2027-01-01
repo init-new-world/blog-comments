@@ -28,7 +28,7 @@ Download: [`wordpress-plugin/sakurairo-giscus-comments.zip`](https://github.com/
 - **v1.2.3 readable Discussions titles**: switched from URL-encoded `pathname` to `data-mapping="specific"` with normalized post/page titles (`_sgc_term` frozen on first view so later title edits keep the same thread, duplicate titles disambiguated with ` #<post_id>`).
 - **v1.2.2 hint fix**: updated syntax hint to GitHub GFM Chinese-safe math syntax (`` $`x^2`$ `` and ```` ```math ````).
 
-### 2. `Sakurairo Render Accelerator` — v1.1.0
+### 2. `Sakurairo Render Accelerator` — v1.2.0
 
 Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.com/init-new-world/blog-comments/raw/main/wordpress-plugin/sakurairo-render-accelerator.zip) (source in [`wordpress-plugin/sakurairo-render-accelerator/`](wordpress-plugin/sakurairo-render-accelerator/)).
 
@@ -37,7 +37,10 @@ Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.c
   - `async_loli` *(default)*: mirrors `fonts.googleapis.com` → `fonts.loli.net` and loads asynchronously (`media="print" onload="this.media='all'"`) with `<noscript>` fallback.
   - `async_only`: keeps `fonts.googleapis.com` and loads asynchronously.
   - `keep`: leaves theme font tags untouched.
-- **Automatic media version fingerprinting (`?v=`)** *(new in v1.1.0, enabled by default)*: appends a deterministic 10-hex MD5 fingerprint derived from `rel_path:mtime:ctime:size:ino` (zero file-content reads, zero DB writes) to same-host and root-relative `/wp-content/uploads/` media URLs (including `src`, `data-src`, `srcset`, CSS `url()`, and icons), catching even same-second same-size overwrites and atomic rename-replaces.
+- **Automatic media version fingerprinting (`?v=`)** *(v1.1.0, enabled by default)*: appends a deterministic 10-hex MD5 fingerprint derived from `rel_path:mtime:ctime:size:ino` (zero file-content reads, zero DB writes) to same-host and root-relative `/wp-content/uploads/` media URLs (including `src`, `data-src`, `srcset`, CSS `url()`, and icons), catching even same-second same-size overwrites and atomic rename-replaces.
+- **Hedged background-image acceleration** *(new in v1.2.0, enabled by default)*: transparently upgrades `<script id="sakurairo-background-start">` (preserving original attributes & `finalizeSakuraBind` / `coverBG_change` contracts) to try `images.unsplash.com` first, hedge concurrently to `unsplash.finalize.ink/random?photo_id=...&fm=webp` after a configurable delay (default `500 ms`, `0 ms` on immediate error), abort the slower request, preserve 4K preview on both direct and breaker paths, and remember slow-network status in `sessionStorage` (default `15 min`, cleared on network change).
 - **Recommended Cloudflare Cache Rules**:
   - `/wp-content/plugins/wp-githuber-md/build/*`: **Edge TTL = 1 year / Browser TTL = 1 year**
   - `/wp-content/uploads/*` with `query contains "v="`: **Edge TTL = 1 year / Browser TTL = 1 year** (zero manual Purge)
+  - `blog.finalize.ink/wp-content/themes/Sakurairo/css/` with `query contains "minify"`: **Edge TTL = 1 month / Browser TTL = Respect origin**
+  - `unsplash.finalize.ink/random` with `query contains "photo_id="` and `query contains "fm="`: **Edge TTL = 7 days (or 1 month) / Browser TTL = 7 days**
