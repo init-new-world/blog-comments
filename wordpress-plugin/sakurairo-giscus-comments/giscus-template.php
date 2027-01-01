@@ -231,7 +231,7 @@ $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
         </div>
 
         <div class="sgc-hint">
-            支持 GitHub Markdown · 代码块 <code>```lang</code> · 行内公式 <code>$x^2$</code> · 块级公式 <code>$$...$$</code>
+            支持 GitHub Markdown · 代码块 <code>```lang</code> · 行内公式 <code>$`x^2`$</code> · 块级公式 <code>```math</code>
         </div>
     </div>
 

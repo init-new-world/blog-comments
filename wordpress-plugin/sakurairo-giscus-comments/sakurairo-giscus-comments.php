@@ -3,7 +3,7 @@
  * Plugin Name: Sakurairo Giscus Comments
  * Plugin URI: https://github.com/init-new-world/blog-comments
  * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with per-page control, custom Sakurairo frosted-glass themes, server-side native comment blocking, and automatic light/dark sync.
- * Version: 1.2.1
+ * Version: 1.2.2
  * Author: init-new-world
  * License: MIT
  */
@@ -12,7 +12,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const SAKURAIRO_GISCUS_VERSION = '1.2.1';
+const SAKURAIRO_GISCUS_VERSION = '1.2.2';
 const SAKURAIRO_GISCUS_OPTION_MODE = 'sakurairo_giscus_mode';
 const SAKURAIRO_GISCUS_OPTION_PAGES_LEGACY = 'sakurairo_giscus_enable_pages';
 const SAKURAIRO_GISCUS_OPTION_PAGES_MODE = 'sakurairo_giscus_pages_mode';
