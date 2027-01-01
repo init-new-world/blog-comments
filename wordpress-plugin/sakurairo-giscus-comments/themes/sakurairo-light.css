@@ -79,3 +79,33 @@ main .gsc-comment blockquote {
   border-left-color: #1b2a7a;
   background-color: rgba(0, 8, 99, 0.03);
 }
+
+/* Code blocks & math formula polish (light) */
+main .markdown-body pre,
+main .markdown-body .highlight pre {
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  background-color: rgba(244, 245, 248, 0.88);
+  border: 1px solid rgba(80, 80, 80, 0.10);
+  scrollbar-width: thin;
+}
+main .markdown-body code:not(pre code) {
+  border-radius: 5px;
+  padding: 0.16em 0.42em;
+  font-size: 0.88em;
+  background-color: rgba(80, 80, 80, 0.08);
+}
+main math-renderer.js-display-math {
+  display: block;
+  margin: 14px 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  font-size: 1.05em;
+}
+main math-renderer.js-inline-math {
+  margin: 0 2px;
+}

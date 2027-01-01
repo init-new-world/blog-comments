@@ -164,6 +164,32 @@ $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
             0%, 100% { opacity: 0.3; transform: scale(0.85); }
             50% { opacity: 0.9; transform: scale(1.1); }
         }
+        .sgc-hint {
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px dashed rgba(80, 80, 80, 0.12);
+            font-family: 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-size: 12px;
+            line-height: 1.6;
+            color: #8b8b96;
+            text-align: center;
+        }
+        body.dark .sgc-hint {
+            border-top-color: rgba(255, 255, 255, 0.10);
+            color: #8c909e;
+        }
+        .sgc-hint code {
+            font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 11px;
+            padding: 1px 5px;
+            border-radius: 4px;
+            background: rgba(80, 80, 80, 0.07);
+            color: #50505a;
+        }
+        body.dark .sgc-hint code {
+            background: rgba(255, 255, 255, 0.08);
+            color: #c2c6d4;
+        }
         @media (max-width: 640px) {
             .sgc-section {
                 padding: 0 10px;
@@ -202,6 +228,10 @@ $sgc_dark_theme = function_exists('sakurairo_giscus_get_theme_url')
                 <span>正在加载评论…</span>
             </div>
             <div class="giscus"></div>
+        </div>
+
+        <div class="sgc-hint">
+            支持 GitHub Markdown · 代码块 <code>```lang</code> · 行内公式 <code>$x^2$</code> · 块级公式 <code>$$...$$</code>
         </div>
     </div>
 

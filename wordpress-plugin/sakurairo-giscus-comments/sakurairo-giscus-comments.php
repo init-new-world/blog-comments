@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Sakurairo Giscus Comments
  * Plugin URI: https://github.com/init-new-world/blog-comments
- * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with custom Sakurairo frosted-glass themes, server-side native comment blocking, and automatic light/dark sync.
- * Version: 1.2.0
+ * Description: Switchable comment system (Giscus GitHub Discussions / Native WordPress / Off) for blog.finalize.ink, with per-page control, custom Sakurairo frosted-glass themes, server-side native comment blocking, and automatic light/dark sync.
+ * Version: 1.2.1
  * Author: init-new-world
  * License: MIT
  */
@@ -12,11 +12,13 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-const SAKURAIRO_GISCUS_VERSION = '1.2.0';
+const SAKURAIRO_GISCUS_VERSION = '1.2.1';
 const SAKURAIRO_GISCUS_OPTION_MODE = 'sakurairo_giscus_mode';
-const SAKURAIRO_GISCUS_OPTION_PAGES = 'sakurairo_giscus_enable_pages';
+const SAKURAIRO_GISCUS_OPTION_PAGES_LEGACY = 'sakurairo_giscus_enable_pages';
+const SAKURAIRO_GISCUS_OPTION_PAGES_MODE = 'sakurairo_giscus_pages_mode';
 const SAKURAIRO_GISCUS_OPTION_THEME_STYLE = 'sakurairo_giscus_theme_style';
 const SAKURAIRO_GISCUS_VALID_MODES = ['giscus', 'native', 'off'];
+const SAKURAIRO_GISCUS_VALID_PAGES_MODES = ['per_page', 'all', 'none'];
 const SAKURAIRO_GISCUS_VALID_THEME_STYLES = ['sakurairo', 'github'];
 
 /**
@@ -34,6 +36,20 @@ function sakurairo_giscus_sanitize_mode($raw): string {
 }
 
 /**
+ * Sanitize standalone Page comment policy strictly to the allowed enum values.
+ *
+ * @param mixed $raw Raw option value.
+ * @return string One of 'per_page', 'all', 'none'.
+ */
+function sakurairo_giscus_sanitize_pages_mode($raw): string {
+    $value = is_string($raw) ? trim($raw) : '';
+    if (in_array($value, SAKURAIRO_GISCUS_VALID_PAGES_MODES, true)) {
+        return $value;
+    }
+    return 'per_page';
+}
+
+/**
  * Sanitize theme style strictly to allowed enum values.
  *
  * @param mixed $raw Raw option value.
@@ -48,20 +64,22 @@ function sakurairo_giscus_sanitize_theme_style($raw): string {
 }
 
 /**
- * Sanitize checkbox option to 0 or 1.
- *
- * @param mixed $raw Raw option value.
- * @return int 0 or 1.
- */
-function sakurairo_giscus_sanitize_bool($raw): int {
-    return !empty($raw) ? 1 : 0;
-}
-
-/**
  * Get the active comment mode.
  */
 function sakurairo_giscus_get_mode(): string {
     return sakurairo_giscus_sanitize_mode(get_option(SAKURAIRO_GISCUS_OPTION_MODE, 'giscus'));
+}
+
+/**
+ * Get the active standalone Page comment policy, migrating smoothly from legacy boolean option.
+ */
+function sakurairo_giscus_get_pages_mode(): string {
+    $raw = get_option(SAKURAIRO_GISCUS_OPTION_PAGES_MODE, false);
+    if ($raw !== false) {
+        return sakurairo_giscus_sanitize_pages_mode($raw);
+    }
+    $legacy = (int) get_option(SAKURAIRO_GISCUS_OPTION_PAGES_LEGACY, 0);
+    return $legacy === 1 ? 'all' : 'per_page';
 }
 
 /**
@@ -133,14 +151,32 @@ function sakurairo_giscus_is_frontend_request(): bool {
 }
 
 /**
+ * Read raw post comment_status directly without invoking comments_open() recursively.
+ */
+function sakurairo_giscus_current_page_allows_comments(): bool {
+    $page_id = get_queried_object_id();
+    if (!$page_id) {
+        return false;
+    }
+    return get_post_field('comment_status', $page_id) === 'open';
+}
+
+/**
  * Determine whether the current singular request should render Giscus.
  */
 function sakurairo_giscus_should_render_giscus(): bool {
     if (is_singular('post')) {
         return true;
     }
-    if (is_page() && (bool) get_option(SAKURAIRO_GISCUS_OPTION_PAGES, 0)) {
-        return true;
+    if (is_page()) {
+        $pages_mode = sakurairo_giscus_get_pages_mode();
+        if ($pages_mode === 'all') {
+            return true;
+        }
+        if ($pages_mode === 'per_page') {
+            return sakurairo_giscus_current_page_allows_comments();
+        }
+        return false;
     }
     return false;
 }
@@ -200,7 +236,7 @@ function sakurairo_giscus_filter_comments_open(bool $open): bool {
     if ($mode === 'off') {
         return false;
     }
-    // Giscus mode: force frontend comments_open() true on target views so Sakurairo always invokes comments_template().
+    // Giscus mode: drive frontend comments_open() from plugin policy so Sakurairo calls comments_template() reliably.
     if (sakurairo_giscus_is_frontend_request()) {
         return sakurairo_giscus_should_render_giscus();
     }
@@ -285,11 +321,11 @@ add_action('admin_init', static function (): void {
     );
     register_setting(
         'sakurairo_giscus_settings',
-        SAKURAIRO_GISCUS_OPTION_PAGES,
+        SAKURAIRO_GISCUS_OPTION_PAGES_MODE,
         [
-            'type' => 'integer',
-            'sanitize_callback' => 'sakurairo_giscus_sanitize_bool',
-            'default' => 0,
+            'type' => 'string',
+            'sanitize_callback' => 'sakurairo_giscus_sanitize_pages_mode',
+            'default' => 'per_page',
         ]
     );
     register_setting(
@@ -306,7 +342,7 @@ add_action('admin_init', static function (): void {
         'sakurairo_giscus_main',
         '评论系统模式与外观',
         static function (): void {
-            echo '<p>在这里随时切换博客的评论系统与外观风格，无需修改 CSS 或主题文件。后台左侧「评论」菜单始终保留，方便查阅历史原生评论。</p>';
+            echo '<p>在这里随时切换博客的评论系统、独立页面策略与外观风格，无需修改 CSS 或主题文件。后台左侧「评论」菜单始终保留，方便查阅历史原生评论。</p>';
         },
         'sakurairo-giscus-comments'
     );
@@ -356,7 +392,7 @@ add_action('admin_init', static function (): void {
             $choices = [
                 'sakurairo' => [
                     'title' => 'Sakurairo 磨砂定制主题（推荐）',
-                    'desc' => '透明画布无缝融入毛玻璃卡片，配色与字体对齐博客（深灰/藏蓝 + Noto Sans SC / Fira Code），并自动修复夜间模式 iframe 变暗问题。',
+                    'desc' => '透明画布无缝融入毛玻璃卡片，配色与字体对齐博客（深灰/藏蓝 + Noto Sans SC / Fira Code），精修代码块与公式间距，并修复夜间模式 iframe 变暗问题。',
                 ],
                 'github' => [
                     'title' => 'GitHub 原生默认主题',
@@ -382,16 +418,37 @@ add_action('admin_init', static function (): void {
     );
 
     add_settings_field(
-        SAKURAIRO_GISCUS_OPTION_PAGES,
-        '独立页面',
+        SAKURAIRO_GISCUS_OPTION_PAGES_MODE,
+        '独立页面（Page）评论策略',
         static function (): void {
-            $enabled = (int) get_option(SAKURAIRO_GISCUS_OPTION_PAGES, 0);
-            $checked = checked($enabled, 1, false);
-            printf(
-                '<label><input type="checkbox" name="%s" value="1" %s /> 也在独立页面（Page）启用 Giscus（仅在 Giscus 模式下生效）</label>',
-                esc_attr(SAKURAIRO_GISCUS_OPTION_PAGES),
-                $checked
-            );
+            $pages_mode = sakurairo_giscus_get_pages_mode();
+            $choices = [
+                'per_page' => [
+                    'title' => '跟随各页面自身的「允许评论」开关（推荐）',
+                    'desc' => '在页面编辑页单独控制是否显示 Giscus（如已为「关于」「友情链接」开启，未为「功能测试」开启）。',
+                ],
+                'all' => [
+                    'title' => '全部独立页面均启用 Giscus',
+                    'desc' => '忽略各页面自身的「允许评论」状态，所有 Page 统一展示 Giscus。',
+                ],
+                'none' => [
+                    'title' => '独立页面全部不启用 Giscus',
+                    'desc' => '仅在文章（Post）页展示 Giscus。',
+                ],
+            ];
+            echo '<fieldset>';
+            foreach ($choices as $value => $meta) {
+                $checked = checked($pages_mode, $value, false);
+                printf(
+                    '<label style="display:block;margin-bottom:10px;"><input type="radio" name="%s" value="%s" %s /> <strong>%s</strong><br /><span class="description" style="margin-left:24px;display:inline-block;">%s</span></label>',
+                    esc_attr(SAKURAIRO_GISCUS_OPTION_PAGES_MODE),
+                    esc_attr($value),
+                    $checked,
+                    esc_html($meta['title']),
+                    esc_html($meta['desc'])
+                );
+            }
+            echo '</fieldset>';
         },
         'sakurairo-giscus-comments',
         'sakurairo_giscus_main'
