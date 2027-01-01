@@ -28,7 +28,7 @@ Download: [`wordpress-plugin/sakurairo-giscus-comments.zip`](https://github.com/
 - **v1.2.3 readable Discussions titles**: switched from URL-encoded `pathname` to `data-mapping="specific"` with normalized post/page titles (`_sgc_term` frozen on first view so later title edits keep the same thread, duplicate titles disambiguated with ` #<post_id>`).
 - **v1.2.2 hint fix**: updated syntax hint to GitHub GFM Chinese-safe math syntax (`` $`x^2`$ `` and ```` ```math ````).
 
-### 2. `Sakurairo Render Accelerator` — v1.2.0
+### 2. `Sakurairo Render Accelerator` — v1.3.0
 
 Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.com/init-new-world/blog-comments/raw/main/wordpress-plugin/sakurairo-render-accelerator.zip) (source in [`wordpress-plugin/sakurairo-render-accelerator/`](wordpress-plugin/sakurairo-render-accelerator/)).
 
@@ -38,7 +38,8 @@ Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.c
   - `async_only`: keeps `fonts.googleapis.com` and loads asynchronously.
   - `keep`: leaves theme font tags untouched.
 - **Automatic media version fingerprinting (`?v=`)** *(v1.1.0, enabled by default)*: appends a deterministic 10-hex MD5 fingerprint derived from `rel_path:mtime:ctime:size:ino` (zero file-content reads, zero DB writes) to same-host and root-relative `/wp-content/uploads/` media URLs (including `src`, `data-src`, `srcset`, CSS `url()`, and icons), catching even same-second same-size overwrites and atomic rename-replaces.
-- **Hedged background-image acceleration** *(new in v1.2.0, enabled by default)*: transparently upgrades `<script id="sakurairo-background-start">` (preserving original attributes & `finalizeSakuraBind` / `coverBG_change` contracts) to try `images.unsplash.com` first, hedge concurrently to `unsplash.finalize.ink/random?photo_id=...&fm=webp` after a configurable delay (default `500 ms`, `0 ms` on immediate error), abort the slower request, preserve 4K preview on both direct and breaker paths, and remember slow-network status in `sessionStorage` (default `15 min`, cleared on network change).
+- **Hedged background-image acceleration** *(v1.2.0, enabled by default)*: transparently upgrades `<script id="sakurairo-background-start">` (preserving original attributes & `finalizeSakuraBind` / `coverBG_change` contracts) to try `images.unsplash.com` first, hedge concurrently to `unsplash.finalize.ink/random?photo_id=...&fm=webp` after a configurable delay (default `500 ms`, `0 ms` on immediate error), abort the slower request, preserve 4K preview on both direct and breaker paths, and remember slow-network status in `sessionStorage` (default `15 min`, cleared on network change).
+- **Mobile & Dark Mode code block fixes** *(new in v1.3.0, enabled by default)*: injects scoped CSS at `wp_head` priority `99` to clear Sakurairo's dark-mode `#505050` stripe leakage inside `<pre><code>`, apply an opaque dark theme (`#1e2028`) with high-contrast Prism tokens and readable inline code (`#93c5fd`), give plain `<pre>` blocks opaque light/dark backgrounds, reserve top clearance for `COPY` buttons, keep compact mobile line numbers (`12.5px`, `3.1em` / `2.6em` gutter), and modernize scrollbars without affecting KaTeX or Mermaid blocks.
 - **Recommended Cloudflare Cache Rules**:
   - `/wp-content/plugins/wp-githuber-md/build/*`: **Edge TTL = 1 year / Browser TTL = 1 year**
   - `/wp-content/uploads/*` with `query contains "v="`: **Edge TTL = 1 year / Browser TTL = 1 year** (zero manual Purge)

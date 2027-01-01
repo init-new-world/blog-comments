@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Sakurairo Render Accelerator
  * Plugin URI: https://github.com/init-new-world/blog-comments
- * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head>, loading Google Fonts asynchronously, automatically appending stat-based MD5 fingerprints (?v=) to local /wp-content/uploads/ media assets, and racing direct Unsplash backgrounds against a Cloudflare-cached proxy with a session circuit breaker.
- * Version: 1.2.0
+ * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head>, loading Google Fonts asynchronously, automatically appending stat-based MD5 fingerprints (?v=) to local /wp-content/uploads/ media assets, racing direct Unsplash backgrounds against a Cloudflare-cached proxy, and fixing mobile & dark-mode code block styling.
+ * Version: 1.3.0
  * Author: init-new-world
  * License: MIT
  */
@@ -15,6 +15,7 @@ if (!defined('ABSPATH')) {
 const SAKURAIRO_ACCEL_OPTION_PRELOAD = 'sakurairo_accel_preload_githuber';
 const SAKURAIRO_ACCEL_OPTION_FONTS = 'sakurairo_accel_google_fonts';
 const SAKURAIRO_ACCEL_OPTION_MEDIA_HASH = 'sakurairo_accel_media_hash';
+const SAKURAIRO_ACCEL_OPTION_CODE_STYLE = 'sakurairo_accel_code_style';
 const SAKURAIRO_ACCEL_OPTION_BG_HEDGE_ENABLED = 'sakurairo_accel_bg_hedge_enabled';
 const SAKURAIRO_ACCEL_OPTION_BG_HEDGE_MS = 'sakurairo_accel_bg_hedge_ms';
 const SAKURAIRO_ACCEL_OPTION_BG_BREAKER_MIN = 'sakurairo_accel_bg_breaker_min';
@@ -449,6 +450,275 @@ function sakurairo_accel_output_preloads(): void {
 }
 
 add_action('wp_head', 'sakurairo_accel_output_preloads', 2);
+
+/**
+ * Return CSS fixing mobile layout, compact line numbers, COPY button overlap, plain <pre> background,
+ * scrollbar styling, and Dark Mode contrast/stripe corruption for WP Githuber MD + Sakurairo.
+ */
+function sakurairo_accel_get_code_style_css(): string {
+    return <<<'CSS'
+/* Base & light-mode code blocks (excludes KaTeX/Mermaid/diagram <pre> wrappers) */
+.entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) {
+    --sra-sb-thumb: #6e7781;
+    --sra-sb-track: #eaeef2;
+    background: #f6f8fa;
+    color: #24292f;
+    border: 1px solid rgba(31, 35, 40, 0.10);
+    border-radius: 10px;
+    margin: 0.9em 0;
+    padding: 2.55em 1em 1em 1em;
+    font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Noto Sans SC', monospace;
+    font-size: 14px;
+    line-height: 1.55;
+    tab-size: 4;
+    text-shadow: none;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    color-scheme: light;
+    scrollbar-width: thin;
+    scrollbar-color: var(--sra-sb-thumb) var(--sra-sb-track);
+}
+
+/* Collapse unused top button band on bare <pre> blocks without a language-* class */
+.entry-content pre:not(:has(> code[class*="language-"])) {
+    padding-top: 1em;
+}
+
+/* Keep outer spacing consistent when WP Githuber MD wraps <pre> for the COPY button */
+.entry-content div:has(> pre + .copy-button) {
+    margin: 0.9em 0;
+}
+.entry-content div:has(> pre + .copy-button) > pre {
+    margin: 0;
+}
+
+/* Reset Sakurairo .entry-content code background/padding/radius leakage inside all <pre> blocks */
+.entry-content pre code,
+.entry-content pre[class*="language-"] code[class*="language-"],
+body.dark .entry-content pre code,
+body.dark .entry-content pre[class*="language-"] code[class*="language-"] {
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    text-shadow: none;
+    word-break: normal;
+    overflow-wrap: normal;
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.entry-content :is(pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) code,
+body.dark .entry-content :is(pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) code {
+    font-family: inherit;
+    color: inherit;
+}
+
+/* Remove Prism default translucent white operator/url boxes */
+.entry-content pre[class*="language-"] .token.operator,
+.entry-content pre[class*="language-"] .token.entity,
+.entry-content pre[class*="language-"] .token.url,
+.entry-content pre[class*="language-"].language-css .token.string,
+.entry-content pre[class*="language-"] .style .token.string {
+    background: transparent;
+}
+
+/* Desktop line numbers refinement */
+.entry-content pre[class*="language-"].line-numbers {
+    padding-left: 3.6em;
+}
+.entry-content pre[class*="language-"].line-numbers .line-numbers-rows {
+    left: -3.6em;
+    width: 2.9em;
+    border-right: 1px solid rgba(31, 35, 40, 0.14);
+}
+.entry-content pre[class*="language-"].line-numbers .line-numbers-rows > span:before {
+    padding-right: 0.65em;
+    color: #8c959f;
+}
+
+/* Copy button sits cleanly inside the top padding band, never overlapping line 1 */
+.entry-content .copy-button {
+    top: 8px;
+    right: 10px;
+    padding: 3px 8px;
+    font-size: 11px;
+    line-height: 1.4;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.88);
+    color: #24292f;
+    border: 1px solid rgba(31, 35, 40, 0.14);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+.entry-content .copy-button:hover {
+    background-color: #ffffff;
+    border-color: rgba(31, 35, 40, 0.26);
+}
+.entry-content .copy-button:before {
+    width: 13px;
+    height: 13px;
+    top: 2px;
+    margin-right: 4px;
+}
+
+/* Inline code readability (light & dark) */
+.entry-content :not(pre) > code:not(.katex-inline):not(.mathjax-inline) {
+    font-family: 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Noto Sans SC', monospace;
+    font-size: 0.9em;
+    padding: 0.12em 0.38em;
+    border-radius: 4px;
+    word-break: normal;
+    overflow-wrap: anywhere;
+}
+body.dark .entry-content :not(pre) > code:not(.katex-inline):not(.mathjax-inline) {
+    background: rgba(110, 118, 129, 0.32);
+    color: #93c5fd;
+}
+
+/* Dark mode code blocks & full Prism token palette */
+body.dark .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) {
+    --sra-sb-thumb: #8b949e;
+    --sra-sb-track: #272b36;
+    background: #1e2028;
+    color: #e6edf3;
+    border-color: rgba(255, 255, 255, 0.10);
+    color-scheme: dark;
+}
+body.dark .entry-content pre[class*="language-"] .token.comment,
+body.dark .entry-content pre[class*="language-"] .token.prolog,
+body.dark .entry-content pre[class*="language-"] .token.doctype,
+body.dark .entry-content pre[class*="language-"] .token.cdata {
+    color: #8b949e;
+}
+body.dark .entry-content pre[class*="language-"] .token.punctuation {
+    color: #b1bac4;
+}
+body.dark .entry-content pre[class*="language-"] .token.property,
+body.dark .entry-content pre[class*="language-"] .token.tag,
+body.dark .entry-content pre[class*="language-"] .token.boolean,
+body.dark .entry-content pre[class*="language-"] .token.number,
+body.dark .entry-content pre[class*="language-"] .token.constant,
+body.dark .entry-content pre[class*="language-"] .token.symbol,
+body.dark .entry-content pre[class*="language-"] .token.deleted {
+    color: #79c0ff;
+}
+body.dark .entry-content pre[class*="language-"] .token.selector,
+body.dark .entry-content pre[class*="language-"] .token.attr-name,
+body.dark .entry-content pre[class*="language-"] .token.string,
+body.dark .entry-content pre[class*="language-"] .token.char,
+body.dark .entry-content pre[class*="language-"] .token.builtin,
+body.dark .entry-content pre[class*="language-"] .token.inserted {
+    color: #7ee787;
+}
+body.dark .entry-content pre[class*="language-"] .token.operator,
+body.dark .entry-content pre[class*="language-"] .token.entity,
+body.dark .entry-content pre[class*="language-"] .token.url,
+body.dark .entry-content pre[class*="language-"] .token.regex,
+body.dark .entry-content pre[class*="language-"] .token.important,
+body.dark .entry-content pre[class*="language-"] .token.variable {
+    color: #ffa657;
+    background: transparent;
+}
+body.dark .entry-content pre[class*="language-"] .token.atrule,
+body.dark .entry-content pre[class*="language-"] .token.attr-value,
+body.dark .entry-content pre[class*="language-"] .token.keyword {
+    color: #ff7b72;
+}
+body.dark .entry-content pre[class*="language-"] .token.function,
+body.dark .entry-content pre[class*="language-"] .token.class-name {
+    color: #d2a8ff;
+}
+body.dark .entry-content pre[class*="language-"].line-numbers .line-numbers-rows {
+    border-right-color: rgba(255, 255, 255, 0.14);
+}
+body.dark .entry-content pre[class*="language-"].line-numbers .line-numbers-rows > span:before {
+    color: #6e7681;
+}
+body.dark .entry-content .copy-button {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #d0d7de;
+    border-color: rgba(255, 255, 255, 0.16);
+}
+body.dark .entry-content .copy-button:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+body.dark .entry-content .copy-button:before {
+    filter: invert(0.85);
+}
+
+/* Mobile compact layout: keeps line numbers visible while widening usable code space */
+@media (max-width: 640px) {
+    .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) {
+        font-size: 12.5px;
+        line-height: 1.55;
+        padding: 2.75em 0.75em 0.9em 0.75em;
+        border-radius: 8px;
+    }
+    .entry-content pre[class*="language-"].line-numbers {
+        padding-left: 3.1em;
+    }
+    .entry-content pre[class*="language-"].line-numbers .line-numbers-rows {
+        left: -3.1em;
+        width: 2.6em;
+    }
+    .entry-content pre[class*="language-"].line-numbers .line-numbers-rows > span:before {
+        padding-right: 0.45em;
+    }
+    .entry-content .copy-button {
+        top: 7px;
+        right: 8px;
+        padding: 2px 7px;
+        font-size: 10.5px;
+    }
+    .entry-content :not(pre) > code:not(.katex-inline):not(.mathjax-inline) {
+        font-size: 0.875em;
+    }
+}
+
+/* Legacy WebKit scrollbar fallback (Safari < 26.2 / older Chromium) */
+@supports not (scrollbar-color: auto) {
+    .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax))) {
+        scrollbar-width: auto;
+    }
+    .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax)))::-webkit-scrollbar {
+        height: 6px;
+        width: 6px;
+    }
+    .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax)))::-webkit-scrollbar-thumb {
+        background: var(--sra-sb-thumb);
+        border-radius: 999px;
+    }
+    .entry-content :is(pre[class*="language-"], pre:not(:has(> .katex-container, > .mermaid, > .flowchart, > .sequence, > .mathjax, > .language-katex, > .language-mermaid, > .language-flowchart, > .language-flow, > .language-sequence, > .language-seq, > .language-mathjax)))::-webkit-scrollbar-track {
+        background: var(--sra-sb-track);
+        border-radius: 999px;
+    }
+}
+CSS;
+}
+
+/**
+ * Output mobile & dark-mode code block style fixes in <head> on singular views.
+ */
+function sakurairo_accel_output_code_style(): void {
+    if (is_admin() || (defined('REST_REQUEST') && REST_REQUEST) || wp_doing_ajax()) {
+        return;
+    }
+    if (!get_option(SAKURAIRO_ACCEL_OPTION_CODE_STYLE, 1)) {
+        return;
+    }
+    if (!is_singular()) {
+        return;
+    }
+    echo "\n<!-- Sakurairo Render Accelerator: mobile & dark-mode code block fixes -->\n";
+    echo '<style id="sakurairo-accel-code-style">' . "\n" . sakurairo_accel_get_code_style_css() . "\n</style>\n";
+}
+
+add_action('wp_head', 'sakurairo_accel_output_code_style', 99);
 
 /**
  * Rewrite Google Fonts <link> tags strictly inside <head> to be non-blocking (and optionally mirrored).
@@ -1266,6 +1536,31 @@ add_action('admin_init', static function (): void {
             printf(
                 '<label><input type="checkbox" name="%s" value="1" %s /> 自动给本地 <code>/wp-content/uploads/</code> 媒体文件追加版本哈希 <code>?v=xxxxxxxxxx</code>（推荐）</label><p class="description">基于文件 <code>mtime / ctime / size / inode</code> 生成 10 位 MD5 指纹（零文件内容读取、零数据库写入）；即使同秒原地覆盖或原子替换同名图片也会自动变更 URL。配合 Cloudflare Cache Rule（匹配 <code>query contains "v="</code>，Edge/Browser TTL 设为 1 年）可实现零手动 Purge。</p>',
                 esc_attr(SAKURAIRO_ACCEL_OPTION_MEDIA_HASH),
+                checked($enabled, 1, false)
+            );
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_main'
+    );
+
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_CODE_STYLE,
+        [
+            'type' => 'integer',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_bool',
+            'default' => 1,
+        ]
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_CODE_STYLE,
+        '代码块移动端与暗黑模式样式优化',
+        static function (): void {
+            $enabled = (int) get_option(SAKURAIRO_ACCEL_OPTION_CODE_STYLE, 1);
+            printf(
+                '<label><input type="checkbox" name="%s" value="1" %s /> 修复手机端代码块排版、保留紧凑行号、防 COPY 遮挡并修复暗黑模式破相（推荐）</label><p class="description">清理 Sakurairo 对 <code>pre code</code> 的深灰条纹泄漏，补齐暗黑模式 Prism 高亮与行内代码对比度；纯文本 <code>```text</code> 改用实色底避免背景图干扰；手机端缩小字号与行号栏宽度，给 COPY 按钮留出顶部空间并优化细滚动条（不影响 KaTeX / Mermaid 图表）。</p>',
+                esc_attr(SAKURAIRO_ACCEL_OPTION_CODE_STYLE),
                 checked($enabled, 1, false)
             );
         },
