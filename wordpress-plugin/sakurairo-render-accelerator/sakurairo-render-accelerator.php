@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Sakurairo Render Accelerator
  * Plugin URI: https://github.com/init-new-world/blog-comments
- * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head> and loading Google Fonts asynchronously.
- * Version: 1.0.0
+ * Description: Accelerates KaTeX, Prism, and Mermaid rendering on blog.finalize.ink by preloading WP Githuber MD's hashed chunks/CSS in parallel in <head>, loading Google Fonts asynchronously, and automatically appending stat-based MD5 fingerprints (?v=) to local /wp-content/uploads/ media assets for safe long-term Cloudflare caching.
+ * Version: 1.1.0
  * Author: init-new-world
  * License: MIT
  */
@@ -14,6 +14,8 @@ if (!defined('ABSPATH')) {
 
 const SAKURAIRO_ACCEL_OPTION_PRELOAD = 'sakurairo_accel_preload_githuber';
 const SAKURAIRO_ACCEL_OPTION_FONTS = 'sakurairo_accel_google_fonts';
+const SAKURAIRO_ACCEL_OPTION_MEDIA_HASH = 'sakurairo_accel_media_hash';
+const SAKURAIRO_ACCEL_MEDIA_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'ico', 'woff2', 'woff', 'ttf', 'otf'];
 const SAKURAIRO_ACCEL_VALID_FONT_MODES = ['async_loli', 'async_only', 'keep'];
 const SAKURAIRO_ACCEL_MAX_LANG_CHUNKS = 8;
 
@@ -441,22 +443,205 @@ function sakurairo_accel_rewrite_google_fonts_html(string $html, string $mode): 
 }
 
 /**
- * Start output buffer for non-blocking Google Fonts on frontend HTML requests.
+ * Compute a short deterministic version fingerprint (first 10 hex chars of MD5) for a local uploads file
+ * using filesystem metadata (relative path, mtime, ctime, size, inode).
+ * Zero file-content reads and zero database writes; ctime/inode catch same-second, same-size overwrites and rename-replaces.
+ *
+ * @param string $uploads_basedir Absolute filesystem path to wp-content/uploads.
+ * @param string $rel_path        Path relative to uploads basedir (URL-decoded).
  */
-function sakurairo_accel_start_font_buffer(): void {
-    if (is_admin() || (defined('REST_REQUEST') && REST_REQUEST) || wp_doing_ajax() || is_feed()) {
+function sakurairo_accel_compute_media_hash(string $uploads_basedir, string $rel_path): ?string {
+    $rel_path = ltrim($rel_path, '/');
+    if ($rel_path === '' || strpos($rel_path, "\0") !== false || strpos($rel_path, '\\') !== false) {
+        return null;
+    }
+    if (preg_match('#(?:^|/)\.\.(?:/|$)#', $rel_path)) {
+        return null;
+    }
+    $ext = strtolower(pathinfo($rel_path, PATHINFO_EXTENSION));
+    if (!in_array($ext, SAKURAIRO_ACCEL_MEDIA_EXTENSIONS, true)) {
+        return null;
+    }
+
+    $real_base = realpath($uploads_basedir);
+    $real_file = realpath($uploads_basedir . DIRECTORY_SEPARATOR . $rel_path);
+    if (
+        $real_base === false
+        || $real_file === false
+        || strpos($real_file, $real_base . DIRECTORY_SEPARATOR) !== 0
+        || !is_file($real_file)
+        || !is_readable($real_file)
+    ) {
+        return null;
+    }
+
+    $st = @stat($real_file);
+    if ($st === false) {
+        return null;
+    }
+
+    return substr(md5($rel_path . ':' . $st['mtime'] . ':' . $st['ctime'] . ':' . $st['size'] . ':' . $st['ino']), 0, 10);
+}
+
+/**
+ * Append ?v=<hash> (or &v=<hash>) to same-host or root-relative /wp-content/uploads/ media URLs in HTML.
+ * Leaves <script>, <textarea>, <pre>, <code> blocks, foreign hosts, and URLs already containing v= untouched.
+ *
+ * @param string   $html             Full HTML document.
+ * @param string   $uploads_host     Host (and optional :port) from wp_get_upload_dir()['baseurl'].
+ * @param string   $uploads_url_path Path component from wp_get_upload_dir()['baseurl'] (e.g. '/wp-content/uploads').
+ * @param callable $hash_resolver    fn(string $rel_path): ?string
+ */
+function sakurairo_accel_fingerprint_uploads_html(
+    string $html,
+    string $uploads_host,
+    string $uploads_url_path,
+    callable $hash_resolver
+): string {
+    $uploads_url_path = rtrim($uploads_url_path, '/');
+    if ($uploads_url_path === '' || stripos($html, $uploads_url_path . '/') === false) {
+        return $html;
+    }
+
+    $quoted_path = preg_quote($uploads_url_path, '~');
+    $ext_pattern = implode('|', array_map(static function (string $ext): string {
+        return preg_quote($ext, '~');
+    }, SAKURAIRO_ACCEL_MEDIA_EXTENSIONS));
+    $uploads_host = trim($uploads_host);
+    $host_prefix = $uploads_host !== ''
+        ? '(?:(?:https?:)?\\/\\/' . preg_quote($uploads_host, '~') . ')?'
+        : '';
+
+    $pattern = '~<(script|textarea|pre|code)\b[^>]*>[^<]*+(?:<(?!\/\1\b)[^<]*+)*+<\/\1\s*>'
+        . '|((?:(?<=["\'\s(,=])|^)' . $host_prefix . $quoted_path . '\/[^\s"\'<>(),?#]+\.(?:' . $ext_pattern . ')(?=[\s"\'<>(),?#]|$)(?:\?(?:&#0*38;|[^\s"\'<>(),#])*+)?(?:#[^\s"\'<>(),]*)?)~i';
+
+    $prefix = $uploads_url_path . '/';
+    $prefix_len = strlen($prefix);
+
+    $result = preg_replace_callback(
+        $pattern,
+        static function (array $m) use ($prefix, $prefix_len, $hash_resolver): string {
+            if (!empty($m[1])) {
+                return $m[0];
+            }
+            $orig_url = $m[2];
+            $norm_url = preg_replace('/&#0*38;/', '&amp;', $orig_url) ?? $orig_url;
+
+            $fragment = '';
+            $hash_pos = strpos($norm_url, '#');
+            if ($hash_pos !== false) {
+                $fragment = substr($norm_url, $hash_pos);
+                $url_no_frag = substr($norm_url, 0, $hash_pos);
+            } else {
+                $url_no_frag = $norm_url;
+            }
+
+            $query = '';
+            $query_pos = strpos($url_no_frag, '?');
+            if ($query_pos !== false) {
+                $query = substr($url_no_frag, $query_pos + 1);
+                $path_part = substr($url_no_frag, 0, $query_pos);
+            } else {
+                $path_part = $url_no_frag;
+            }
+
+            if ($query !== '' && preg_match('/(?:^|&(?:amp;)?)v=/i', $query)) {
+                return $orig_url;
+            }
+
+            $rel_pos = stripos($path_part, $prefix);
+            if ($rel_pos === false) {
+                return $orig_url;
+            }
+            $rel_path = rawurldecode(substr($path_part, $rel_pos + $prefix_len));
+            $hash = $hash_resolver($rel_path);
+            if (!is_string($hash) || $hash === '') {
+                return $orig_url;
+            }
+
+            if ($query === '') {
+                return $path_part . '?v=' . $hash . $fragment;
+            }
+            $sep = (strpos($query, '&amp;') !== false) ? '&amp;v=' : '&v=';
+            return $path_part . '?' . $query . $sep . $hash . $fragment;
+        },
+        $html
+    );
+
+    return $result ?? $html;
+}
+
+/**
+ * Fingerprint local uploads media URLs in a buffered HTML response.
+ */
+function sakurairo_accel_fingerprint_uploads_in_buffer(string $html): string {
+    if (stripos($html, '<html') === false && stripos($html, '<!doctype html') === false) {
+        return $html;
+    }
+
+    $upload_dir = function_exists('wp_get_upload_dir') ? wp_get_upload_dir() : wp_upload_dir(null, false);
+    if (!is_array($upload_dir) || !empty($upload_dir['error']) || empty($upload_dir['baseurl']) || empty($upload_dir['basedir'])) {
+        return $html;
+    }
+
+    $uploads_host = (string) parse_url($upload_dir['baseurl'], PHP_URL_HOST);
+    $uploads_port = parse_url($upload_dir['baseurl'], PHP_URL_PORT);
+    if ($uploads_host !== '' && is_int($uploads_port)) {
+        $uploads_host .= ':' . $uploads_port;
+    }
+    $uploads_url_path = rtrim((string) parse_url($upload_dir['baseurl'], PHP_URL_PATH), '/');
+    if ($uploads_url_path === '' || stripos($html, $uploads_url_path . '/') === false) {
+        return $html;
+    }
+
+    $mem_cache = [];
+    $basedir = (string) $upload_dir['basedir'];
+
+    return sakurairo_accel_fingerprint_uploads_html(
+        $html,
+        $uploads_host,
+        $uploads_url_path,
+        static function (string $rel_path) use ($basedir, &$mem_cache): ?string {
+            if (array_key_exists($rel_path, $mem_cache)) {
+                return $mem_cache[$rel_path];
+            }
+            $hash = sakurairo_accel_compute_media_hash($basedir, $rel_path);
+            $mem_cache[$rel_path] = $hash;
+            return $hash;
+        }
+    );
+}
+
+/**
+ * Start unified output buffer for non-blocking Google Fonts and media MD5 fingerprinting.
+ */
+function sakurairo_accel_start_output_buffer(): void {
+    if (
+        is_admin()
+        || (defined('REST_REQUEST') && REST_REQUEST)
+        || wp_doing_ajax()
+        || is_feed()
+        || (function_exists('is_robots') && is_robots())
+    ) {
         return;
     }
-    $mode = sakurairo_accel_get_font_mode();
-    if ($mode === 'keep') {
+    $font_mode = sakurairo_accel_get_font_mode();
+    $media_hash = (bool) get_option(SAKURAIRO_ACCEL_OPTION_MEDIA_HASH, 1);
+    if ($font_mode === 'keep' && !$media_hash) {
         return;
     }
-    ob_start(static function (string $buffer) use ($mode): string {
-        return sakurairo_accel_rewrite_google_fonts_html($buffer, $mode);
+    ob_start(static function (string $buffer) use ($font_mode, $media_hash): string {
+        if ($font_mode !== 'keep') {
+            $buffer = sakurairo_accel_rewrite_google_fonts_html($buffer, $font_mode);
+        }
+        if ($media_hash) {
+            $buffer = sakurairo_accel_fingerprint_uploads_in_buffer($buffer);
+        }
+        return $buffer;
     });
 }
 
-add_action('template_redirect', 'sakurairo_accel_start_font_buffer', 1);
+add_action('template_redirect', 'sakurairo_accel_start_output_buffer', 1);
 
 /* -------------------------------------------------------------------------
  * Admin Settings Page (Settings -> 渲染加速)
@@ -481,12 +666,21 @@ add_action('admin_init', static function (): void {
             'default' => 'async_loli',
         ]
     );
+    register_setting(
+        'sakurairo_accel_settings',
+        SAKURAIRO_ACCEL_OPTION_MEDIA_HASH,
+        [
+            'type' => 'integer',
+            'sanitize_callback' => 'sakurairo_accel_sanitize_bool',
+            'default' => 1,
+        ]
+    );
 
     add_settings_section(
         'sakurairo_accel_main',
-        '公式、代码与字体加载优化',
+        '公式、代码、字体与媒体缓存优化',
         static function (): void {
-            echo '<p>无需修改 WP Githuber MD 或主题源码，自动将串行加载瀑布流改为 &lt;head&gt; 并行预加载，并解除外部字体对脚本启动的阻塞。</p>';
+            echo '<p>无需修改 WP Githuber MD 或主题源码，自动将串行加载瀑布流改为 &lt;head&gt; 并行预加载、解除外部字体阻塞，并为本地媒体文件追加版本指纹。</p>';
         },
         'sakurairo-render-accelerator'
     );
@@ -537,6 +731,21 @@ add_action('admin_init', static function (): void {
                 );
             }
             echo '</fieldset>';
+        },
+        'sakurairo-render-accelerator',
+        'sakurairo_accel_main'
+    );
+
+    add_settings_field(
+        SAKURAIRO_ACCEL_OPTION_MEDIA_HASH,
+        '媒体库文件自动版本指纹 (?v=Hash)',
+        static function (): void {
+            $enabled = (int) get_option(SAKURAIRO_ACCEL_OPTION_MEDIA_HASH, 1);
+            printf(
+                '<label><input type="checkbox" name="%s" value="1" %s /> 自动给本地 <code>/wp-content/uploads/</code> 媒体文件追加版本哈希 <code>?v=xxxxxxxxxx</code>（推荐）</label><p class="description">基于文件 <code>mtime / ctime / size / inode</code> 生成 10 位 MD5 指纹（零文件内容读取、零数据库写入）；即使同秒原地覆盖或原子替换同名图片也会自动变更 URL。配合 Cloudflare Cache Rule（匹配 <code>query contains "v="</code>，Edge/Browser TTL 设为 1 年）可实现零手动 Purge。</p>',
+                esc_attr(SAKURAIRO_ACCEL_OPTION_MEDIA_HASH),
+                checked($enabled, 1, false)
+            );
         },
         'sakurairo-render-accelerator',
         'sakurairo_accel_main'

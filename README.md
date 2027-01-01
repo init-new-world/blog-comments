@@ -27,7 +27,7 @@ Download: [`wordpress-plugin/sakurairo-giscus-comments.zip`](https://github.com/
 - **Visual theme switch** (`Sakurairo 磨砂定制主题` / `GitHub 原生默认主题`) with frosted-glass card, CORS-enabled custom light/dark CSS themes (`?sakurairo_giscus_css=light|dark&v=1.2.2`), code/math polish, and dark-mode `iframe` brightness fix.
 - **v1.2.2 hint fix**: updated syntax hint to GitHub GFM Chinese-safe math syntax (`` $`x^2`$ `` and ```` ```math ````).
 
-### 2. `Sakurairo Render Accelerator` — v1.0.0
+### 2. `Sakurairo Render Accelerator` — v1.1.0
 
 Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.com/init-new-world/blog-comments/raw/main/wordpress-plugin/sakurairo-render-accelerator.zip) (source in [`wordpress-plugin/sakurairo-render-accelerator/`](wordpress-plugin/sakurairo-render-accelerator/)).
 
@@ -36,4 +36,7 @@ Download: [`wordpress-plugin/sakurairo-render-accelerator.zip`](https://github.c
   - `async_loli` *(default)*: mirrors `fonts.googleapis.com` → `fonts.loli.net` and loads asynchronously (`media="print" onload="this.media='all'"`) with `<noscript>` fallback.
   - `async_only`: keeps `fonts.googleapis.com` and loads asynchronously.
   - `keep`: leaves theme font tags untouched.
-- **Recommended Cloudflare Cache Rule**: set **Edge Cache TTL = 1 month / Browser Cache TTL = 1 year** for `/wp-content/plugins/wp-githuber-md/build/*`.
+- **Automatic media version fingerprinting (`?v=`)** *(new in v1.1.0, enabled by default)*: appends a deterministic 10-hex MD5 fingerprint derived from `rel_path:mtime:ctime:size:ino` (zero file-content reads, zero DB writes) to same-host and root-relative `/wp-content/uploads/` media URLs (including `src`, `data-src`, `srcset`, CSS `url()`, and icons), catching even same-second same-size overwrites and atomic rename-replaces.
+- **Recommended Cloudflare Cache Rules**:
+  - `/wp-content/plugins/wp-githuber-md/build/*`: **Edge TTL = 1 year / Browser TTL = 1 year**
+  - `/wp-content/uploads/*` with `query contains "v="`: **Edge TTL = 1 year / Browser TTL = 1 year** (zero manual Purge)
